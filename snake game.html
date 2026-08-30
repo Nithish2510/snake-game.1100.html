@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Snake Game - Power-Ups & Mobile Controls</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    body {
+      background: #090d16;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 12px;
+    }
+    .scoreboard {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+      max-width: 380px;
+      margin-bottom: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+    .score-box {
+      background: #1e293b;
+      padding: 6px 14px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+    }
+    .status-bar {
+      height: 24px;
+      margin-bottom: 8px;
+      font-size: 0.85rem;
+      font-weight: bold;
+      color: #38bdf8;
+      text-align: center;
+    }
+    .canvas-container {
+      position: relative;
+      touch-action: none;
+    }
+    canvas {
+      background: #020617;
+      border: 2px solid #334155;
+      border-radius: 12px;
+      box-shadow: 0 0 25px rgba(15, 23, 42, 0.8);
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.88);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: 12px;
+      backdrop-filter: blur(5px);
+    }
+    .overlay.hidden {
+      display: none;
+    }
+    .overlay h2 {
+      color: #ef4444;
+      font-size: 1.8rem;
+      margin-bottom: 6px;
+    }
+    .overlay p {
+      color: #94a3b8;
+      margin-bottom: 16px;
+    }
+    .btn {
+      background: #38bdf8;
+      color: #020617;
+      border: none;
+      padding: 10px 24px;
+      font-size: 1rem;
+      font-weight: bold;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    /* Touch D-Pad Layout */
+    .dpad-container {
+      display: grid;
+      grid-template-columns: repeat(3, 56px);
+      grid-template-rows: repeat(3, 56px);
+      gap: 6px;
+      margin-top: 14px;
+    }
+    .dpad-btn {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #f8fafc;
+      font-size: 1.4rem;
+      font-weight: bold;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    }
+    .dpad-btn:active {
+      background: #38bdf8;
+      color: #020617;
+      transform: scale(0.94);
+    }
+    .dpad-up { grid-column: 2; grid-row: 1; }
+    .dpad-left { grid-column: 1; grid-row: 2; }
+    .dpad-right { grid-column: 3; grid-row: 2; }
+    .dpad-down { grid-column: 2; grid-row: 3; }
+  </style>
+</head>
+<body>
+
+  <div class="scoreboard">
+    <div class="score-box">Score: <span id="currentScore">0</span></div>
+    <div class="score-box">High: <span id="highScore">0</span></div>
+  </div>
+
+  <div class="status-bar" id="statusMessage"></div>
+
+  <div class="canvas-container">
+    <canvas id="gameCanvas" width="360" height="360"></canvas>
+    <div id="gameOverOverlay" class="overlay hidden">
+      <h2>Game Over</h2>
+      <p id="finalScoreText">Your Score: 0</p>
+      <button id="restartBtn" class="btn">Play Again</button>
+    </div>
+  </div>
+
+  <!-- On-Screen D-Pad for Mobile Touch -->
+  <div class="dpad-container">
+    <button class="dpad-btn dpad-up" id="btnUp">▲</button>
+    <button class="dpad-btn dpad-left" id="btnLeft">◀</button>
+    <button class="dpad-btn dpad-right" id="btnRight">▶</button>
+    <button class="dpad-btn dpad-down" id="btnDown">▼</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const currentScoreEl = document.getElementById('currentScore');
+    const highScoreEl = document.getElementById('highScore');
+    const statusBar = document.getElementById('statusMessage');
+    const overlay = document.getElementById('gameOverOverlay');
+    const finalScoreText = document.getElementById('finalScoreText');
+    const restartBtn = document.getElementById('restartBtn');
+
+    const GRID_SIZE = 18;
+    const TILE_COUNT = canvas.width / GRID_SIZE;
+    const BASE_SPEED = 100;
+
+    let snake = [];
+    let food = { x: 0, y: 0 };
+    let powerUp = null; // { x, y, type, expiresAt }
+    let dx = 1;
+    let dy = 0;
+    let nextDx = 1;
+    let nextDy = 0;
+    let score = 0;
+    let highScore = parseInt(localStorage.getItem('snake_high_score')) || 0;
+    let gameLoopTimeout = null;
+    let isGameOver = false;
+
+    // Active power-up states
+    let activeEffects = {
+      speedBoost: false,
+      slowMo: false,
+      doublePoints: false,
+      ghostMode: false
+    };
+
+    const POWERUP_TYPES = [
+      { type: 'golden', color: '#eab308', label: '⭐ Golden Apple (+50 pts)', duration: 0 },
+      { type: 'slow', color: '#06b6d4', label: '❄️ Slow Motion (5s)', duration: 5000 },
+      { type: 'double', color: '#a855f7', label: '⚡ 2X Score (6s)', duration: 6000 },
+      { type: 'ghost', color: '#10b981', label: '👻 Ghost Pass-Through (5s)', duration: 5000 }
+    ];
+
+    highScoreEl.textContent = highScore;
+
+    function initGame() {
+      snake = [
+        { x: 5, y: 10 },
+        { x: 4, y: 10 },
+        { x: 3, y: 10 }
+      ];
+      dx = 1;
+      dy = 0;
+      nextDx = 1;
+      nextDy = 0;
+      score = 0;
+      powerUp = null;
+      isGameOver = false;
+      activeEffects = { speedBoost: false, slowMo: false, doublePoints: false, ghostMode: false };
+      
+      currentScoreEl.textContent = score;
+      statusBar.textContent = '';
+      overlay.classList.add('hidden');
+      
+      spawnFood();
+      if (gameLoopTimeout) clearTimeout(gameLoopTimeout);
+      runGameLoop();
+    }
+
+    function spawnFood() {
+      food = getRandomEmptyTile();
+      // 30% chance to spawn a power-up if none is on the board
+      if (!powerUp && Math.random() < 0.3) {
+        spawnPowerUp();
+      }
+    }
+
+    function spawnPowerUp() {
+      const randomType = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+      const pos = getRandomEmptyTile();
+      powerUp = {
+        x: pos.x,
+        y: pos.y,
+        ...randomType,
+        expiresAt: Date.now() + 7000 // Disappears after 7s if not eaten
+      };
+    }
+
+    function getRandomEmptyTile() {
+      let tile;
+      let collision = true;
+      while (collision) {
+        tile = {
+          x: Math.floor(Math.random() * TILE_COUNT),
+          y: Math.floor(Math.random() * TILE_COUNT)
+        };
+        collision = snake.some(s => s.x === tile.x && s.y === tile.y) || 
+                    (food && food.x === tile.x && food.y === tile.y);
+      }
+      return tile;
+    }
+
+    function applyPowerUp(pu) {
+      if (pu.type === 'golden') {
+        const added = activeEffects.doublePoints ? 100 : 50;
+        score += added;
+        statusBar.textContent = `+${added} Golden Points!`;
+      } else if (pu.type === 'slow') {
+        activeEffects.slowMo = true;
+        statusBar.textContent = pu.label;
+        setTimeout(() => { activeEffects.slowMo = false; }, pu.duration);
+      } else if (pu.type === 'double') {
+        activeEffects.doublePoints = true;
+        statusBar.textContent = pu.label;
+        setTimeout(() => { activeEffects.doublePoints = false; }, pu.duration);
+      } else if (pu.type === 'ghost') {
+        activeEffects.ghostMode = true;
+        statusBar.textContent = pu.label;
+        setTimeout(() => { activeEffects.ghostMode = false; }, pu.duration);
+      }
+      currentScoreEl.textContent = score;
+    }
+
+    function runGameLoop() {
+      if (isGameOver) return;
+
+      dx = nextDx;
+      dy = nextDy;
+
+      let head = { x: snake[0].x + dx, y: snake[0].y + dy };
+
+      // Boundary Handling (Ghost mode wraps around screen, normal mode dies)
+      if (activeEffects.ghostMode) {
+        if (head.x < 0) head.x = TILE_COUNT - 1;
+        if (head.x >= TILE_COUNT) head.x = 0;
+        if (head.y < 0) head.y = TILE_COUNT - 1;
+        if (head.y >= TILE_COUNT) head.y = 0;
+      } else {
+        if (head.x < 0 || head.x >= TILE_COUNT || head.y < 0 || head.y >= TILE_COUNT) {
+          return triggerGameOver();
+        }
+      }
+
+      // Self-collision (Ignored during Ghost Mode)
+      if (!activeEffects.ghostMode) {
+        for (let i = 0; i < snake.length; i++) {
+          if (head.x === snake[i].x && head.y === snake[i].y) {
+            return triggerGameOver();
+          }
+        }
+      }
+
+      snake.unshift(head);
+
+      // Check Food Collision
+      if (head.x === food.x && head.y === food.y) {
+        const points = activeEffects.doublePoints ? 20 : 10;
+        score += points;
+        currentScoreEl.textContent = score;
+        if (score > highScore) {
+          highScore = score;
+          highScoreEl.textContent = highScore;
+          localStorage.setItem('snake_high_score', highScore);
+        }
+        spawnFood();
+      } else {
+        snake.pop();
+      }
+
+      // Check Power-Up Collision
+      if (powerUp && head.x === powerUp.x && head.y === powerUp.y) {
+        applyPowerUp(powerUp);
+        powerUp = null;
+      }
+
+      // Power-up expiration check
+      if (powerUp && Date.now() > powerUp.expiresAt) {
+        powerUp = null;
+      }
+
+      draw();
+
+      let currentSpeed = BASE_SPEED;
+      if (activeEffects.slowMo) currentSpeed = 160;
+
+      gameLoopTimeout = setTimeout(runGameLoop, currentSpeed);
+    }
+
+    function draw() {
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Render Regular Food (Red)
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(food.x * GRID_SIZE + GRID_SIZE / 2, food.y * GRID_SIZE + GRID_SIZE / 2, GRID_SIZE / 2 - 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Render Power-Up if active on board
+      if (powerUp) {
+        ctx.fillStyle = powerUp.color;
+        ctx.beginPath();
+        ctx.arc(powerUp.x * GRID_SIZE + GRID_SIZE / 2, powerUp.y * GRID_SIZE + GRID_SIZE / 2, GRID_SIZE / 2 - 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Render Snake
+      snake.forEach((segment, index) => {
+        if (activeEffects.ghostMode) {
+          ctx.fillStyle = index === 0 ? '#34d399' : 'rgba(52, 211, 153, 0.45)';
+        } else if (activeEffects.doublePoints) {
+          ctx.fillStyle = index === 0 ? '#c084fc' : '#9333ea';
+        } else {
+          ctx.fillStyle = index === 0 ? '#38bdf8' : '#0284c7';
+        }
+
+        ctx.fillRect(segment.x * GRID_SIZE + 1, segment.y * GRID_SIZE + 1, GRID_SIZE - 2, GRID_SIZE - 2);
+      });
+    }
+
+    function triggerGameOver() {
+      isGameOver = true;
+      finalScoreText.textContent = `Your Score: ${score}`;
+      overlay.classList.remove('hidden');
+    }
+
+    function handleDirection(dir) {
+      if (dir === 'up' && dy === 0) { nextDx = 0; nextDy = -1; }
+      if (dir === 'down' && dy === 0) { nextDx = 0; nextDy = 1; }
+      if (dir === 'left' && dx === 0) { nextDx = -1; nextDy = 0; }
+      if (dir === 'right' && dx === 0) { nextDx = 1; nextDy = 0; }
+    }
+
+    // Keyboard Listeners
+    window.addEventListener('keydown', (e) => {
+      switch (e.key) {
+        case 'ArrowUp': case 'w': case 'W': handleDirection('up'); break;
+        case 'ArrowDown': case 's': case 'S': handleDirection('down'); break;
+        case 'ArrowLeft': case 'a': case 'A': handleDirection('left'); break;
+        case 'ArrowRight': case 'd': case 'D': handleDirection('right'); break;
+      }
+    });
+
+    // Touch Screen Swipe Gestures on Canvas
+    let touchStartX = 0;
+    let touchStartY = 0;
+
+    canvas.addEventListener('touchstart', (e) => {
+      const touch = e.touches[0];
+      touchStartX = touch.clientX;
+      touchStartY = touch.clientY;
+    }, { passive: true });
+
+    canvas.addEventListener('touchend', (e) => {
+      const touch = e.changedTouches[0];
+      const diffX = touch.clientX - touchStartX;
+      const diffY = touch.clientY - touchStartY;
+      const minSwipeDistance = 25;
+
+      if (Math.abs(diffX) > Math.abs(diffY)) {
+        if (Math.abs(diffX) > minSwipeDistance) {
+          handleDirection(diffX > 0 ? 'right' : 'left');
+        }
+      } else {
+        if (Math.abs(diffY) > minSwipeDistance) {
+          handleDirection(diffY > 0 ? 'down' : 'up');
+        }
+      }
+    }, { passive: true });
+
+    // On-Screen D-Pad Touch Listeners
+    document.getElementById('btnUp').addEventListener('touchstart', (e) => { e.preventDefault(); handleDirection('up'); });
+    document.getElementById('btnDown').addEventListener('touchstart', (e) => { e.preventDefault(); handleDirection('down'); });
+    document.getElementById('btnLeft').addEventListener('touchstart', (e) => { e.preventDefault(); handleDirection('left'); });
+    document.getElementById('btnRight').addEventListener('touchstart', (e) => { e.preventDefault(); handleDirection('right'); });
+
+    document.getElementById('btnUp').addEventListener('click', () => handleDirection('up'));
+    document.getElementById('btnDown').addEventListener('click', () => handleDirection('down'));
+    document.getElementById('btnLeft').addEventListener('click', () => handleDirection('left'));
+    document.getElementById('btnRight').addEventListener('click', () => handleDirection('right'));
+
+    restartBtn.addEventListener('click', initGame);
+
+    initGame();
+  </script>
+</body>
+</html>
